@@ -1,0 +1,324 @@
+name: DengueWatch NEA - Security
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - "feature/**"
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  python-security:
+
+    name: Python Security Analysis
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install project dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip check
+
+      - name: Install security tools
+        run: |
+          python -m venv .venv-security
+          .venv-security/bin/python -m pip install \
+            -r requirements/security.txt
+
+      - name: Prepare reports
+        run: mkdir -p reports/security
+
+      - name: Bandit static analysis
+        run: |
+          .venv-security/bin/python -m bandit \
+            -r src scripts \
+            -f json \
+            -o reports/security/bandit.json
+
+      - name: Python dependency audit
+        if: success() || failure()
+        run: |
+          .venv-security/bin/python -m pip_audit \
+            --path .venv/lib/python3.13/site-packages \
+            --format json \
+            --output reports/security/pip-audit.json
+
+      - name: Upload Python security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-security-reports
+          path: reports/security/
+          retention-days: 14
+          if-no-files-found: warn
+
+  secret-scanning:
+
+    name: Gitleaks Secret Scanning
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+
+    steps:
+
+      - name: Checkout full Git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+
+          cd "$RUNNER_TEMP"
+
+          curl --fail --silent --show-error --location \
+            "$base/$archive" \
+            --output "$archive"
+
+          curl --fail --silent --show-error --location \
+            "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" \
+            --output checksums.txt
+
+          grep " ${archive}$" checksums.txt | sha256sum -c -
+
+          tar -xzf "$archive" gitleaks
+
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 gitleaks "$HOME/.local/bin/gitleaks"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare reports
+        run: mkdir -p reports/security
+
+      - name: Scan Git history
+        run: |
+          gitleaks git . \
+            --log-opts="--all" \
+            --redact=100 \
+            --report-format json \
+            --report-path reports/security/gitleaks-history.json
+
+      - name: Upload Gitleaks reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-reports
+          path: reports/security/
+          retention-days: 14
+          if-no-files-found: warn
+
+  container-security:
+
+    name: Trivy Container Security
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 25
+
+    env:
+      TRIVY_VERSION: "0.77.0"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+
+          cd "$RUNNER_TEMP"
+
+          curl --fail --silent --show-error --location \
+            "$base/$archive" \
+            --output "$archive"
+
+          curl --fail --silent --show-error --location \
+            "$base/trivy_${TRIVY_VERSION}_checksums.txt" \
+            --output checksums.txt
+
+          grep " ${archive}$" checksums.txt | sha256sum -c -
+
+          tar -xzf "$archive" trivy
+
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 trivy "$HOME/.local/bin/trivy"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare scanning environment
+        run: |
+          mkdir -p reports/security
+          cp .env.example .env
+
+      - name: Download vulnerability database
+        run: trivy image --download-db-only
+
+      - name: Scan Docker Compose images
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker compose config --images \
+            | sort -u > reports/security/images.txt
+
+          test -s reports/security/images.txt
+
+          while IFS= read -r image; do
+
+            name="$(printf '%s' "$image" | tr '/:@' '___')"
+
+            echo "Scanning image: $image"
+
+            trivy image \
+              --image-src remote \
+              --skip-db-update \
+              --scanners vuln \
+              --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+              --timeout 15m \
+              --exit-code 0 \
+              --format json \
+              --output "reports/security/trivy-${name}.json" \
+              "$image"
+
+          done < reports/security/images.txt
+
+      - name: Generate security summary
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import Counter
+
+          reports = sorted(
+              Path("reports/security").glob("trivy-*.json")
+          )
+
+          if not reports:
+              raise SystemExit("No Trivy reports generated")
+
+          lines = [
+              "## Container Security Results",
+              "",
+              "| Image | Critical | High | Medium | Low | Unknown |",
+              "|---|---:|---:|---:|---:|---:|"
+          ]
+
+          total = Counter()
+          fixable_critical = 0
+
+          for path in reports:
+              report = json.loads(
+                  path.read_text(encoding="utf-8")
+              )
+
+              counts = Counter()
+
+              for result in report.get("Results") or []:
+                  for vuln in result.get("Vulnerabilities") or []:
+                      severity = vuln.get("Severity", "UNKNOWN")
+                      counts[severity] += 1
+
+                      if (
+                          severity == "CRITICAL"
+                          and vuln.get("FixedVersion")
+                      ):
+                          fixable_critical += 1
+
+              total.update(counts)
+
+              image = report.get("ArtifactName", path.stem)
+
+              lines.append(
+                  f"| {image} | {counts['CRITICAL']} | "
+                  f"{counts['HIGH']} | {counts['MEDIUM']} | "
+                  f"{counts['LOW']} | {counts['UNKNOWN']} |"
+              )
+
+          lines.extend([
+              "",
+              f"Fixable critical findings: {fixable_critical}",
+              "",
+              "Development policy: report-only findings.",
+              "Production approval: not granted by this workflow."
+          ])
+
+          if total["CRITICAL"]:
+              print(
+                  "::warning::Critical container vulnerabilities "
+                  "require security review"
+              )
+
+          import os
+
+          with open(
+              os.environ["GITHUB_STEP_SUMMARY"],
+              "a",
+              encoding="utf-8"
+          ) as file:
+              file.write("\n".join(lines) + "\n")
+
+          print("\n".join(lines))
+          PY
+
+      - name: Upload container security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-security-reports
+          path: reports/security/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Cleanup temporary environment
+        if: always()
+        run: rm -f .env

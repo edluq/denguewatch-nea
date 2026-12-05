@@ -1,0 +1,8 @@
+
+# DengueWatch NEA
+# Exploratory data analysis
+
+-r base.txt
+
+jupyterlab==4.6.6
+ipykernel==7.4.0
