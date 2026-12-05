@@ -1,0 +1,68 @@
+name: denguewatch-nea
+
+services:
+
+  postgres:
+    image: "postgis/postgis:16-3.6@sha256:d07ce3f06f657b6516c7511412232e97174d7e9dcf4c9fe520109b682b44a201"
+
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ}
+
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432"
+
+    volumes:
+      - postgres_data_v2:/var/lib/postgresql/data
+      - ./database/init/01_init_database.sql:/docker-entrypoint-initdb.d/20_init_database.sql:ro
+
+    networks:
+      - denguewatch_network
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
+
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  pgadmin:
+    image: "dpage/pgadmin4:9.19.0@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83"
+
+    restart: unless-stopped
+
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+      TZ: ${TZ}
+
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT}:80"
+
+    volumes:
+      - pgadmin_data_v2:/var/lib/pgadmin
+
+    networks:
+      - denguewatch_network
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+
+  postgres_data_v2:
+
+  pgadmin_data_v2:
+
+networks:
+
+  denguewatch_network:
+    driver: bridge
