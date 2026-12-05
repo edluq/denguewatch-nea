@@ -26,11 +26,21 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
-
-      interval: 10s
+        - >-
+          pg_isready -h 127.0.0.1
+          -U "$$POSTGRES_USER"
+          -d "$$POSTGRES_DB"
+          &&
+          PGPASSWORD="$$POSTGRES_PASSWORD"
+          psql -h 127.0.0.1
+          -U "$$POSTGRES_USER"
+          -d "$$POSTGRES_DB"
+          -X -v ON_ERROR_STOP=1 -Atqc
+          "SELECT public.PostGIS_Lib_Version()"
+          > /dev/null
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
       start_period: 30s
 
   pgadmin:
