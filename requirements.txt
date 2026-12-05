@@ -1,0 +1,7 @@
+
+# DengueWatch NEA
+# Complete local development environment
+
+-r requirements/base.txt
+-r requirements/dev.txt
+-r requirements/analytics.txt

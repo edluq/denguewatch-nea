@@ -1,0 +1,11 @@
+
+# DengueWatch NEA
+# Core application dependencies
+
+numpy==2.5.5
+pandas==3.1.1
+requests==2.34.2
+python-dotenv==1.2.4
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.9
+pyarrow==26.0.1

@@ -1,0 +1,8 @@
+
+# DengueWatch NEA
+# AWS Cloud dependencies
+
+-r base.txt
+
+# Reserved for AWS integration.
+# boto3 will be added after compatibility testing.

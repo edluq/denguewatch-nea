@@ -31,9 +31,22 @@ dbt/dbt_packages/
 profiles.yml
 
 # Backups
-backups/
+# =============================================
+# Database backups and recovery
+# =============================================
+
+/backups/postgres/*
+!/backups/postgres/.gitkeep
+
+/backups/metadata/*
+!/backups/metadata/.gitkeep
+
+/reports/recovery/*
+!/reports/recovery/.gitkeep
+
 *.dump
 *.backup
+*.partial
 
 # Logs
 *.log
@@ -45,3 +58,80 @@ backups/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Sandbox datasets
+/data/sandbox/*
+!/data/sandbox/.gitkeep
+
+# Python generated files
+__pycache__/
+*.pyc
+
+# Runtime logs
+/logs/
+*.log
+
+# Testing
+.pytest_cache/
+
+# Code coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Generated testing reports
+/reports/testing/*
+!/reports/testing/.gitkeep
+
+# Database backups
+/backups/postgres/*
+!/backups/postgres/.gitkeep
+
+/backups/metadata/*
+!/backups/metadata/.gitkeep
+
+# Recovery reports
+/reports/recovery/*
+!/reports/recovery/.gitkeep
+
+# Database backup files
+*.dump
+*.backup
+*.partial
+
+# Generated sandbox datasets
+/data/sandbox/*
+!/data/sandbox/.gitkeep
+
+# Python testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# ========================================
+# Security audit reports
+# ========================================
+
+/reports/security/*
+!/reports/security/.gitkeep
+
+# Security tools environment
+/.venv-security/
+
+# Credentials and private keys
+credentials.json
+service-account.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+
+# Terraform sensitive files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

@@ -1,0 +1,248 @@
+
+name: DengueWatch NEA - Continuous Integration
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - "feature/**"
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  infrastructure-tests:
+
+    name: Infrastructure and ETL Tests
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_PROJECT_NAME: denguewatch-ci
+      APP_ENV: testing
+
+    steps:
+
+      # ========================================
+      # 1. Checkout repository
+      # ========================================
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # ========================================
+      # 2. Configure Python
+      # ========================================
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements/base.txt
+            requirements/dev.txt
+            requirements/analytics.txt
+
+      # ========================================
+      # 3. Display environment information
+      # ========================================
+
+      - name: Display environment information
+        run: |
+          python --version
+          python -m pip --version
+          git --version
+          docker --version
+          docker compose version
+
+      # ========================================
+      # 4. Configure temporary environment
+      # ========================================
+
+      - name: Configure CI environment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          POSTGRES_CI_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+
+          PGADMIN_CI_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+
+          echo "::add-mask::$POSTGRES_CI_PASSWORD"
+          echo "::add-mask::$PGADMIN_CI_PASSWORD"
+
+          export POSTGRES_CI_PASSWORD
+          export PGADMIN_CI_PASSWORD
+
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from_values = {
+              "POSTGRES_DB": "denguewatch_ci",
+              "POSTGRES_USER": "denguewatch_admin",
+              "POSTGRES_PASSWORD": os.environ["POSTGRES_CI_PASSWORD"],
+              "POSTGRES_HOST": "127.0.0.1",
+              "POSTGRES_PORT": "5433",
+              "PGADMIN_DEFAULT_EMAIL": "admin@example.com",
+              "PGADMIN_DEFAULT_PASSWORD": os.environ["PGADMIN_CI_PASSWORD"],
+              "PGADMIN_PORT": "5050",
+              "APP_ENV": "testing",
+              "TZ": "America/Argentina/Cordoba",
+          }
+
+          template = Path(".env.example").read_text(encoding="utf-8")
+          lines = []
+          seen = set()
+
+          for line in template.splitlines():
+              key, separator, _ = line.partition("=")
+
+              if separator and key.strip() in from_values:
+                  key = key.strip()
+                  lines.append(f"{key}={from_values[key]}")
+                  seen.add(key)
+              else:
+                  lines.append(line)
+
+          for key, value in from_values.items():
+              if key not in seen:
+                  lines.append(f"{key}={value}")
+
+          Path(".env").write_text(
+              "\n".join(lines) + "\n",
+              encoding="utf-8",
+          )
+
+          Path(".env").chmod(0o600)
+
+          print("CI environment configured successfully.")
+          PY
+
+      # ========================================
+      # 5. Install Python dependencies
+      # ========================================
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements/dev.txt
+
+      - name: Check dependencies
+        run: |
+          python -m pip check
+
+      # ========================================
+      # 6. Verify project environment
+      # ========================================
+
+      - name: Verify environment
+        run: |
+          python -m scripts.verify_environment
+
+      # ========================================
+      # 7. Validate Docker Compose
+      # ========================================
+
+      - name: Validate Docker Compose
+        run: |
+          docker compose config --quiet
+
+      # ========================================
+      # 8. Start infrastructure
+      # ========================================
+
+      - name: Start PostgreSQL and PostGIS
+        run: |
+          docker compose up -d --wait --wait-timeout 180
+          docker compose ps
+
+      # ========================================
+      # 9. Apply migrations and seed
+      # ========================================
+
+      - name: Initialize database
+        run: |
+          python -m scripts.seed_database
+
+      # ========================================
+      # 10. Database health check
+      # ========================================
+
+      - name: Database health check
+        run: |
+          python -m scripts.test_db_connection
+
+      # ========================================
+      # 11. Prepare testing reports
+      # ========================================
+
+      - name: Prepare report directory
+        run: |
+          mkdir -p reports/testing
+
+      # ========================================
+      # 12. Run automated tests
+      # ========================================
+
+      - name: Run automated tests and coverage
+        run: |
+          python -m pytest \
+            --cov=src \
+            --cov-report=term-missing \
+            --cov-report=xml:reports/testing/coverage.xml \
+            --cov-report=html:reports/testing/htmlcov \
+            --junitxml=reports/testing/pytest-results.xml \
+            --cov-fail-under=80
+
+      # ========================================
+      # 13. Upload testing artifacts
+      # ========================================
+
+      - name: Upload testing reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: denguewatch-testing-reports
+          path: reports/testing/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # ========================================
+      # 14. Diagnostic information on failure
+      # ========================================
+
+      - name: Display container status on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=100 postgres
+
+      # ========================================
+      # 15. Cleanup temporary infrastructure
+      # ========================================
+
+      - name: Cleanup CI infrastructure
+        if: always()
+        run: |
+          docker compose down -v --remove-orphans
+          rm -f .env
