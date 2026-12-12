@@ -14,6 +14,7 @@ las mismas columnas (ver COLUMNAS_*). Si la base las llama distinto, se
 renombran acá, en un solo lugar.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -29,8 +30,9 @@ load_dotenv(RAIZ / ".env")
 
 FUENTE = os.getenv("DASHBOARD_FUENTE", "parquet").lower()
 
-# Provincias que analiza el proyecto
-PROVINCIAS_NEA = ["Chaco", "Corrientes"]
+# Provincias que analiza el proyecto, con su código INDEC
+CODIGO_PROVINCIA = {"Chaco": 22, "Corrientes": 18}
+PROVINCIAS_NEA = list(CODIGO_PROVINCIA)
 
 # --- Contrato de columnas -------------------------------------------------------
 # Una fila por provincia y semana epidemiológica: casos + clima + río + El Niño
@@ -97,4 +99,43 @@ def cargar_casos_departamento() -> pd.DataFrame:
     df = _validar_columnas(df, COLUMNAS_CASOS_DEPARTAMENTO, "casos_departamento")
     df = df[df["provincia"].isin(PROVINCIAS_NEA)].copy()
     df["semana_inicio"] = pd.to_datetime(df["semana_inicio"])
+    # El código de departamento se repite entre provincias (el 7 es Almirante Brown en Chaco y
+    # Bella Vista en Corrientes): el código único es provincia * 1000 + departamento, ej. 22007.
+    df["id_indec"] = df["provincia"].map(CODIGO_PROVINCIA) * 1000 + df["id_depto_indec"]
     return df.reset_index(drop=True)
+
+
+def cargar_departamentos_geo() -> dict:
+    """
+    Contornos de los departamentos de Chaco y Corrientes como GeoJSON (FeatureCollection).
+
+    Cada departamento trae en 'properties' su id_indec (código INDEC completo de 5 dígitos,
+    provincia + departamento), que es la clave para unirlo con los casos. En modo parquet se lee el archivo que genera
+    scripts/preparar_departamentos_geo.py; en modo postgres, la geometría guardada en PostGIS.
+    """
+    if FUENTE == "postgres":
+        consulta = """
+            SELECT id_indec, departamento, provincia, ST_AsGeoJSON(geom) AS geometria
+            FROM gold.dim_departamento
+        """
+        filas = pd.read_sql(consulta, _motor_postgres())
+        return {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"id_indec": int(f.id_indec),
+                                   "departamento": f.departamento, "provincia": f.provincia},
+                    "geometry": json.loads(f.geometria),
+                }
+                for f in filas.itertuples(index=False)
+            ],
+        }
+
+    archivo = CARPETA_SILVER / "departamentos_nea.geojson"
+    if not archivo.exists():
+        raise FileNotFoundError(
+            "Falta data/silver/departamentos_nea.geojson. "
+            "Generalo con: python scripts/preparar_departamentos_geo.py"
+        )
+    return json.loads(archivo.read_text(encoding="utf-8"))

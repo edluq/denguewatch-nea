@@ -5,6 +5,7 @@ Ejecutar desde la raíz del repo, con el entorno virtual activado:
     streamlit run dashboard/app.py
 """
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -70,6 +71,18 @@ st.markdown(
 def obtener_nea_semanal():
     """Lee la tabla semanal una sola vez y la guarda en caché por 1 hora (no relee en cada clic)."""
     return datos.cargar_nea_semanal()
+
+
+@st.cache_data(ttl=3600)
+def obtener_casos_departamento():
+    """Casos por departamento y semana, en caché por 1 hora."""
+    return datos.cargar_casos_departamento()
+
+
+@st.cache_data(ttl=3600)
+def obtener_departamentos_geo():
+    """Contornos de los departamentos (GeoJSON), en caché por 1 hora."""
+    return datos.cargar_departamentos_geo()
 
 
 def aplicar_filtros(df, provincias, temporadas):
@@ -210,7 +223,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_resumen, tab_clima, tab_enso = st.tabs(["Resumen", "Casos y clima", "El Niño"])
+tab_resumen, tab_mapa, tab_clima, tab_enso = st.tabs(["Resumen", "Mapa", "Casos y clima", "El Niño"])
 
 # ================================================================================
 # Pestaña 1 — Resumen: ¿cuántos casos hubo y cuándo?
@@ -235,7 +248,75 @@ with tab_resumen:
     mostrar(fig, "Casos confirmados por semana")
 
 # ================================================================================
-# Pestaña 2 — Casos y clima: ¿el clima de hace unas semanas anticipa los casos?
+# Pestaña 2 — Mapa: ¿dónde se concentraron los casos?
+# ================================================================================
+with tab_mapa:
+    geo = obtener_departamentos_geo()
+    casos_depto = obtener_casos_departamento()
+    casos_depto = casos_depto[casos_depto["provincia"].isin(provincias)
+                              & casos_depto["temporada"].isin(temporadas)]
+
+    # Total por departamento. Se agrupa por el código INDEC completo (no por nombre) porque
+    # algunos departamentos aparecen escritos de dos formas en los datos de origen.
+    nombres = pd.DataFrame([f["properties"] for f in geo["features"]])
+    por_depto = (
+        casos_depto.groupby("id_indec", as_index=False)["casos"].sum()
+        .merge(nombres, on="id_indec", how="right")      # incluye departamentos con 0 casos
+        .fillna({"casos": 0})
+    )
+    por_depto = por_depto[por_depto["provincia"].isin(provincias)]
+
+    # Escala logarítmica: Resistencia tiene tantos casos que en escala lineal el resto
+    # quedaría casi blanco y no se vería que el dengue llegó a casi toda la región.
+    por_depto["color"] = np.log10(por_depto["casos"] + 1)
+    marcas = [0, 10, 100, 1_000, 10_000]
+
+    # Fondo del mapa del mismo color que la página y sin calles: no depende de servidores de mapas
+    estilo_mapa = {"version": 8, "sources": {}, "layers": [
+        {"id": "fondo", "type": "background", "paint": {"background-color": "#F3F5F2"}}
+    ]}
+
+    col_mapa, col_ranking = st.columns([3, 2], gap="large")
+
+    with col_mapa:
+        fig = px.choropleth_map(
+            por_depto, geojson=geo, locations="id_indec",
+            featureidkey="properties.id_indec", color="color",
+            color_continuous_scale=["#F7E6E9", "#E8909C", "#C8324B", "#7A1428"],
+            range_color=[0, np.log10(max(por_depto["casos"].max(), 10) + 1)],
+            hover_name="departamento",
+            hover_data={"provincia": True, "casos": ":,.0f", "id_indec": False, "color": False},
+            labels={"casos": "Casos", "provincia": "Provincia"},
+            center={"lat": -27.9, "lon": -59.6}, zoom=4.9,
+        )
+        fig.update_layout(map_style=estilo_mapa)
+        fig.update_traces(marker_line_color="#FFFFFF", marker_line_width=0.8)
+        fig.update_layout(coloraxis_colorbar=dict(
+            title="Casos", thickness=10, len=0.7, orientation="h", x=0.5, xanchor="center", y=-0.02,
+            title_side="top",
+            tickvals=[np.log10(m + 1) for m in marcas], ticktext=[numero(m) for m in marcas],
+        ))
+        mostrar(fig, "Casos confirmados por departamento", alto=580)
+
+    with col_ranking:
+        top = por_depto.nlargest(10, "casos").sort_values("casos")
+        fig = px.bar(top, x="casos", y="departamento", orientation="h",
+                     text=top["casos"].map(numero), hover_data={"provincia": True},
+                     labels={"casos": "Casos confirmados", "departamento": "", "provincia": "Provincia"})
+        fig.update_traces(marker_color=COLOR_CASOS, textposition="outside", cliponaxis=False)
+        fig.update_xaxes(visible=False)
+        mostrar(fig, "Los 10 departamentos con más casos", alto=580)
+
+    sin_ubicar = int(casos_depto.loc[casos_depto["id_depto_indec"] == 999, "casos"].sum())
+    st.caption(
+        "Colores en escala logarítmica (cada tono es 10 veces más casos que el anterior). "
+        "Son casos totales, no tasas: los departamentos más poblados tienden a sumar más. "
+        f"{numero(sin_ubicar)} casos no tienen departamento informado y no aparecen en el mapa. "
+        "Contornos: Instituto Geográfico Nacional."
+    )
+
+# ================================================================================
+# Pestaña 3 — Casos y clima: ¿el clima de hace unas semanas anticipa los casos?
 # ================================================================================
 with tab_clima:
     col_var, col_desfase, col_prov = st.columns([3, 4, 2])
@@ -288,7 +369,7 @@ with tab_clima:
     )
 
 # ================================================================================
-# Pestaña 3 — El Niño: ¿en qué fase climática hay más casos?
+# Pestaña 4 — El Niño: ¿en qué fase climática hay más casos?
 # ================================================================================
 with tab_enso:
     con_casos = filtrado.dropna(subset=["casos"])
