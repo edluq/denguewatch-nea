@@ -1,5 +1,9 @@
 # Configuración de Streamlit para DengueWatch NEA
 
+[server]
+# Sirve los archivos de dashboard/static/ (las tipografías viajan con la app, sin depender de Google Fonts)
+enableStaticServing = true
+
 [browser]
 # No enviar estadísticas de uso a Streamlit (privacidad y servidor sin salidas innecesarias)
 gatherUsageStats = false
@@ -7,3 +11,52 @@ gatherUsageStats = false
 [client]
 # Oculta el menú de desarrollador ("Deploy", "Rerun", etc.) a los usuarios del dashboard
 toolbarMode = "viewer"
+
+# --- Tema visual ------------------------------------------------------------------
+# Paleta del Litoral: verde azulado del Paraná para la estructura,
+# un solo rojo reservado para los casos de dengue.
+[theme]
+base = "light"
+primaryColor = "#0F3D3E"             # Paraná: controles activos, pestaña seleccionada
+backgroundColor = "#F3F5F2"
+secondaryBackgroundColor = "#E6EBE7"
+textColor = "#1E2A2B"
+borderColor = "#D3DBD7"
+showSidebarBorder = false
+baseRadius = "6px"
+
+font = "Instrument Sans, sans-serif"
+headingFont = "Bricolage Grotesque, sans-serif"
+headingFontWeights = [700, 650, 600]
+metricValueFontSize = "2rem"
+
+# Colores de las series en los gráficos (en orden): casos, ambiente, La Niña, El Niño, neutro
+chartCategoricalColors = ["#C8324B", "#3E8E7E", "#3E7CB1", "#E07A2E", "#9AA8A6"]
+
+[[theme.fontFaces]]
+family = "Bricolage Grotesque"
+url = "app/static/fonts/bricolage-grotesque-latin-wght-normal.woff2"
+weight = "200 800"
+
+[[theme.fontFaces]]
+family = "Instrument Sans"
+url = "app/static/fonts/instrument-sans-latin-400-normal.woff2"
+weight = "400"
+
+[[theme.fontFaces]]
+family = "Instrument Sans"
+url = "app/static/fonts/instrument-sans-latin-500-normal.woff2"
+weight = "500"
+
+[[theme.fontFaces]]
+family = "Instrument Sans"
+url = "app/static/fonts/instrument-sans-latin-600-normal.woff2"
+weight = "600"
+
+# Barra lateral oscura, color río, con texto claro
+[theme.sidebar]
+backgroundColor = "#0F3D3E"
+secondaryBackgroundColor = "#1A4D4E"
+textColor = "#E8EFEC"
+primaryColor = "#7FC4B4"
+borderColor = "#2C5E5F"
