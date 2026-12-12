@@ -1,0 +1,9 @@
+# Configuración de Streamlit para DengueWatch NEA
+
+[browser]
+# No enviar estadísticas de uso a Streamlit (privacidad y servidor sin salidas innecesarias)
+gatherUsageStats = false
+
+[client]
+# Oculta el menú de desarrollador ("Deploy", "Rerun", etc.) a los usuarios del dashboard
+toolbarMode = "viewer"
