@@ -80,6 +80,12 @@ def obtener_casos_departamento():
 
 
 @st.cache_data(ttl=3600)
+def obtener_ben_temporadas():
+    """Totales de los Boletines Epidemiológicos Nacionales, en caché por 1 hora."""
+    return datos.cargar_ben_temporadas()
+
+
+@st.cache_data(ttl=3600)
 def obtener_departamentos_geo():
     """Contornos de los departamentos (GeoJSON), en caché por 1 hora."""
     return datos.cargar_departamentos_geo()
@@ -153,6 +159,33 @@ def frase_resumen(casos_por_semana, provincias, temporadas):
     )
 
 
+def semana_de_temporada(df):
+    """
+    Agrega dos columnas para comparar temporadas entre sí sobre un mismo eje:
+      - 'semana_temp': número de semana dentro de la temporada (1 = primera semana de agosto).
+      - 'fecha_ref': la fecha llevada a una temporada de referencia (2000/2001), así todas
+        las temporadas quedan alineadas de agosto a julio en el gráfico.
+    """
+    df = df.sort_values("semana_inicio").copy()
+    df["semana_temp"] = df.groupby(["provincia", "temporada"]).cumcount() + 1
+    anio_inicio = df["temporada"].str[:4].astype(int)
+    df["fecha_ref"] = [f - pd.DateOffset(years=a - 2000) for f, a in zip(df["semana_inicio"], anio_inicio)]
+    return df
+
+
+def meses_en_castellano(fig):
+    """Marcas cada dos meses sin año (ago, oct, dic, ...) para los gráficos que comparan temporadas."""
+    marcas = pd.date_range("2000-08-01", "2001-07-01", freq="2MS")
+    fig.update_xaxes(tickvals=marcas, ticktext=[MESES[m.month - 1][:3] for m in marcas], tickangle=0)
+
+
+def destacar_temporadas(fig, destacadas):
+    """Engrosa las temporadas destacadas y saca de la leyenda las demás (quedan grises de fondo)."""
+    for traza in fig.data:
+        es_destacada = traza.name in destacadas
+        traza.update(line_width=3 if es_destacada else 1.2, showlegend=es_destacada)
+
+
 def fechas_en_castellano(fig, fechas):
     """
     Plotly escribe los meses en inglés ("Jan 2024"). Esta función pone marcas cada 6 meses
@@ -223,7 +256,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_resumen, tab_mapa, tab_clima, tab_enso = st.tabs(["Resumen", "Mapa", "Casos y clima", "El Niño"])
+tab_resumen, tab_mapa, tab_clima, tab_enso, tab_hoy = st.tabs(
+    ["Resumen", "Mapa", "Casos y clima", "El Niño", "Situación actual"]
+)
 
 # ================================================================================
 # Pestaña 1 — Resumen: ¿cuántos casos hubo y cuándo?
@@ -414,4 +449,125 @@ with tab_enso:
         "Cada barra es una semana, coloreada según la fase de El Niño de ese momento. "
         "Hay pocas temporadas con casos (2022 a 2025), así que la comparación es orientativa: "
         "el brote de 2023 ocurrió en fase neutral."
+    )
+
+# ================================================================================
+# Pestaña 5 — Situación actual: ¿cómo llega el NEA a esta temporada?
+# Compara las últimas semanas con el mismo momento de 2023/24, la peor temporada registrada.
+# No usa el filtro de temporadas (siempre mira la más reciente), sí el de provincias.
+# ================================================================================
+TEMPORADA_REFERENCIA = "2023/2024"
+
+with tab_hoy:
+    ambiente = semana_de_temporada(nea[nea["provincia"].isin(provincias)])
+    temporada_actual = ambiente["temporada"].max()
+    actual = ambiente[ambiente["temporada"] == temporada_actual]
+    semana_actual = actual["semana_temp"].max()
+    ultima_fecha = actual["semana_inicio"].max()
+
+    # Mismo tramo de la temporada de referencia: de su semana 1 a la misma semana que hoy
+    referencia = ambiente[(ambiente["temporada"] == TEMPORADA_REFERENCIA)
+                          & (ambiente["semana_temp"] <= semana_actual)]
+    actual_hasta = actual[actual["semana_temp"] <= semana_actual]
+    fecha_ref = referencia["semana_inicio"].max()
+
+    def ultimas_semanas(df, n=4):
+        """Filas de las últimas n semanas del tramo (para promedios de temperatura y lluvia)."""
+        return df[df["semana_temp"] > semana_actual - n]
+
+    def dias_alerta(df):
+        """Días con el Paraná sobre el nivel de alerta en el tramo, promediando las provincias elegidas."""
+        return df.groupby("provincia")["dias_sobre_alerta"].sum().mean()
+
+    st.markdown(
+        f'<p class="titulo-grafico">Cómo llega el NEA a la temporada {temporada_corta(temporada_actual)}</p>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        f"Datos hasta la semana del {ultima_fecha.day} de {MESES[ultima_fecha.month - 1]} de {ultima_fecha.year}, "
+        f"comparados con la misma altura de la temporada {temporada_corta(TEMPORADA_REFERENCIA)} "
+        f"(semana del {fecha_ref.day} de {MESES[fecha_ref.month - 1]} de {fecha_ref.year}), la peor registrada."
+    )
+
+    nino_hoy = actual_hasta.loc[actual_hasta["semana_temp"] == semana_actual, "nino34_anom"].iloc[0]
+    nino_ref = referencia.loc[referencia["semana_temp"] == semana_actual, "nino34_anom"].iloc[0]
+    alerta_hoy, alerta_ref = dias_alerta(actual_hasta), dias_alerta(referencia)
+    lluvia_hoy = ultimas_semanas(actual_hasta).groupby("provincia")["lluvia_mm"].sum().mean()
+    lluvia_ref = ultimas_semanas(referencia).groupby("provincia")["lluvia_mm"].sum().mean()
+    temp_hoy = ultimas_semanas(actual_hasta)["temp_media"].mean()
+    temp_ref = ultimas_semanas(referencia)["temp_media"].mean()
+
+    comparacion = f"frente a {temporada_corta(TEMPORADA_REFERENCIA)}"
+    c1, c2, c3, c4 = st.columns(4)
+    # delta_color="off": mostramos la diferencia sin juzgarla como buena o mala
+    c1.metric("Índice Niño 3.4", f"{nino_hoy:+.1f} °C", f"{nino_hoy - nino_ref:+.1f} °C",
+              delta_color="off", delta_description=comparacion)
+    c2.metric("Días del Paraná sobre alerta", f"{alerta_hoy:.0f}", f"{alerta_hoy - alerta_ref:+.0f}",
+              delta_color="off", delta_description=comparacion,
+              help="Días en lo que va de la temporada con la altura del río sobre el nivel de alerta del INA.")
+    c3.metric("Lluvia, últimas 4 semanas", f"{lluvia_hoy:.0f} mm", f"{lluvia_hoy - lluvia_ref:+.0f} mm",
+              delta_color="off", delta_description=comparacion)
+    c4.metric("Temperatura, últimas 4 semanas", f"{temp_hoy:.1f} °C", f"{temp_hoy - temp_ref:+.1f} °C",
+              delta_color="off", delta_description=comparacion)
+
+    # Trayectorias por temporada sobre el mismo eje (agosto a julio)
+    temporadas_comparadas = [t for t in sorted(ambiente["temporada"].unique()) if t >= "2022/2023"]
+    colores_temporada = {t: "#C9D3CF" for t in temporadas_comparadas}
+    colores_temporada.update({TEMPORADA_REFERENCIA: COLOR_CASOS, temporada_actual: "#E07A2E"})
+
+    col_nino, col_rio = st.columns(2, gap="large")
+
+    with col_nino:
+        enso = (ambiente[ambiente["temporada"].isin(temporadas_comparadas)]
+                .drop_duplicates(["temporada", "semana_temp"]))
+        fig = px.line(enso, x="fecha_ref", y="nino34_anom", color="temporada",
+                      color_discrete_map=colores_temporada,
+                      category_orders={"temporada": temporadas_comparadas},
+                      labels={"fecha_ref": "", "nino34_anom": "Anomalía Niño 3.4 (°C)", "temporada": ""})
+        destacar_temporadas(fig, (TEMPORADA_REFERENCIA, temporada_actual))
+        meses_en_castellano(fig)
+        mostrar(fig, "El Niño, temporada por temporada", alto=380)
+
+    with col_rio:
+        provincia_rio = provincias[-1]  # Corrientes si está elegida (los dos puertos se mueven casi igual)
+        rio = ambiente[ambiente["temporada"].isin(temporadas_comparadas) & (ambiente["provincia"] == provincia_rio)]
+        fig = px.line(rio, x="fecha_ref", y="rio_altura_media", color="temporada",
+                      color_discrete_map=colores_temporada,
+                      category_orders={"temporada": temporadas_comparadas},
+                      labels={"fecha_ref": "", "rio_altura_media": "Altura media semanal (m)", "temporada": ""})
+        destacar_temporadas(fig, (TEMPORADA_REFERENCIA, temporada_actual))
+        meses_en_castellano(fig)
+        puerto = "Corrientes" if provincia_rio == "Corrientes" else "Barranqueras"
+        mostrar(fig, f"Altura del Paraná en {puerto}", alto=380)
+
+    # Lo último que se sabe de casos: los boletines epidemiológicos
+    ben = obtener_ben_temporadas()
+    ben_actual = ben[(ben["temporada"] == ben["temporada"].max()) & ben["jurisdiccion"].isin(provincias)]
+    if not ben_actual.empty:
+        fila = ben_actual.iloc[0]
+        tabla = pd.DataFrame({
+            "Provincia": ben_actual["jurisdiccion"],
+            "Notificados": ben_actual["total_notificados"],
+            "Sospechosos en estudio": ben_actual["sospechosos_en_estudio"],
+            "Probables": ben_actual["prob_sav"] + ben_actual["prob_cav"],
+            "Confirmados": ben_actual["total_confirmados"],
+        })
+        st.markdown(
+            f'<p class="titulo-grafico">Casos notificados en la temporada {temporada_corta(fila["temporada"])}</p>',
+            unsafe_allow_html=True,
+        )
+        st.dataframe(tabla, hide_index=True)
+        st.caption(f"Fuente: Boletín Epidemiológico Nacional ({fila['fuente']}, hasta la {fila['hasta_se']}).")
+
+    # Conclusión armada a partir de los números, para que diga exactamente lo que muestran los datos
+    def comparar(hoy, antes, mas, menos):
+        return mas if hoy > antes else menos
+
+    st.caption(
+        f"Frente a la misma altura de {temporada_corta(TEMPORADA_REFERENCIA)}, El Niño está "
+        f"{comparar(nino_hoy, nino_ref, 'más', 'menos')} intenso y el Paraná estuvo "
+        f"{comparar(alerta_hoy, alerta_ref, 'más', 'menos')} días sobre alerta; en las últimas 4 semanas llovió "
+        f"{comparar(lluvia_hoy, lluvia_ref, 'más', 'menos')} e hizo {comparar(temp_hoy, temp_ref, 'más', 'menos')} calor. "
+        "Esto no es un pronóstico: la cantidad de casos también depende de qué virus circule, de la inmunidad "
+        "de la población y de la prevención (eliminar criaderos, consultar ante síntomas)."
     )

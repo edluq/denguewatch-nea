@@ -44,6 +44,13 @@ COLUMNAS_NEA_SEMANAL = [
     "nino34_anom", "oni", "fase_enso",
 ]
 
+# Totales de los Boletines Epidemiológicos Nacionales (temporadas sin datos semanales)
+COLUMNAS_BEN_TEMPORADAS = [
+    "temporada", "fuente", "hasta_se", "jurisdiccion",
+    "total_notificados", "sospechosos_en_estudio", "descartados",
+    "conf_sav_lab", "prob_sav", "conf_cav_lab", "prob_cav", "total_confirmados",
+]
+
 # Una fila por departamento y semana epidemiológica (solo casos)
 COLUMNAS_CASOS_DEPARTAMENTO = [
     "provincia", "departamento", "id_depto_indec",
@@ -139,3 +146,15 @@ def cargar_departamentos_geo() -> dict:
             "Generalo con: python scripts/preparar_departamentos_geo.py"
         )
     return json.loads(archivo.read_text(encoding="utf-8"))
+
+
+def cargar_ben_temporadas() -> pd.DataFrame:
+    """
+    Totales de dengue por jurisdicción de las temporadas más recientes, tomados de los
+    Boletines Epidemiológicos Nacionales (BEN), que todavía no tienen datos semanales.
+    """
+    if FUENTE == "postgres":
+        df = pd.read_sql("SELECT * FROM gold.vw_ben_temporadas", _motor_postgres())
+    else:
+        df = pd.read_parquet(CARPETA_SILVER / "dengue_ben_temporadas.parquet")
+    return _validar_columnas(df, COLUMNAS_BEN_TEMPORADAS, "ben_temporadas")
