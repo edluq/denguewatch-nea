@@ -12,7 +12,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-import datos
+import acceso
+import datos  # al importarse carga el .env, así acceso.py ya ve las credenciales
 
 st.set_page_config(page_title="DengueWatch NEA", page_icon="🦟", layout="wide")
 
@@ -64,6 +65,10 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
+# --- Control de acceso: nada de lo que sigue se ejecuta sin login ------------------
+acceso.exigir_login()
 
 
 # --- Funciones auxiliares -----------------------------------------------------------
@@ -240,6 +245,7 @@ st.sidebar.caption(
     "Datos: Ministerio de Salud de la Nación, Open-Meteo, INA y NOAA. "
     f"Fuente de lectura: {datos.FUENTE}."
 )
+acceso.boton_salir()
 
 if not provincias or not temporadas:
     st.info("Elegí al menos una provincia y una temporada en la barra lateral para ver los datos.")
