@@ -19,10 +19,10 @@ Uso, desde la raíz del repo y con el entorno activado:
 import json
 import re
 import unicodedata
-import urllib.request
 from pathlib import Path
 
 import pandas as pd
+import requests
 
 RAIZ = Path(__file__).resolve().parents[1]
 CARPETA_BRONZE = RAIZ / "data" / "bronze" / "geo"
@@ -40,6 +40,7 @@ ALIAS = {("Chaco", "1 DE MAYO"): 126}  # en los casos figura como "1a de Mayo" y
 NOMBRE_CORREGIDO = {("Chaco", 126): "1° de Mayo"}
 
 DECIMALES = 3
+TIEMPO_MAXIMO_SEG = 60  # si la descarga tarda más, se corta en vez de quedar colgada
 
 
 def normalizar(nombre):
@@ -50,12 +51,22 @@ def normalizar(nombre):
 
 
 def descargar(provincia):
-    """Descarga el GeoJSON de una provincia si todavía no está en data/bronze/geo/ y lo devuelve leído."""
+    """
+    Descarga el GeoJSON de una provincia si todavía no está en data/bronze/geo/ y lo devuelve leído.
+
+    Usa requests con tiempo máximo y acepta solo HTTPS (no file:// ni otros esquemas),
+    como recomienda el análisis de seguridad (Bandit).
+    """
     destino = CARPETA_BRONZE / f"departamentos-{provincia}.json"
     if not destino.exists():
+        url = URL_BASE.format(provincia)
+        if not url.startswith("https://"):
+            raise ValueError(f"Solo se permiten descargas por HTTPS: {url}")
         CARPETA_BRONZE.mkdir(parents=True, exist_ok=True)
         print(f"Descargando {provincia}...")
-        urllib.request.urlretrieve(URL_BASE.format(provincia), destino)
+        respuesta = requests.get(url, timeout=TIEMPO_MAXIMO_SEG)
+        respuesta.raise_for_status()  # corta con error si GitHub responde 404, 500, etc.
+        destino.write_bytes(respuesta.content)
     return json.loads(destino.read_text(encoding="utf-8"))
 
 
