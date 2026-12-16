@@ -59,13 +59,28 @@ COLUMNAS_CASOS_DEPARTAMENTO = [
 
 
 def _motor_postgres():
-    """Crea la conexión a PostgreSQL con los datos del .env (solo en modo 'postgres')."""
-    from sqlalchemy import create_engine  # se importa acá para no exigirlo en modo parquet
+    """
+    Crea la conexión a PostgreSQL con los datos del .env (solo en modo 'postgres').
 
-    url = (
-        f"postgresql+psycopg://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-        f"@{os.getenv('POSTGRES_HOST', '127.0.0.1')}:{os.getenv('POSTGRES_PORT', '5432')}"
-        f"/{os.environ['POSTGRES_DB']}"
+    Si existen DASHBOARD_DB_USUARIO / DASHBOARD_DB_PASSWORD usa ese usuario de solo
+    lectura (lo crea scripts/cargar_base.py); si no, el usuario administrador.
+    URL.create escapa la contraseña, así funcionan claves con @, : o /.
+    """
+    from sqlalchemy import create_engine  # se importa acá para no exigirlo en modo parquet
+    from sqlalchemy.engine import URL
+
+    usuario = os.getenv("DASHBOARD_DB_USUARIO")
+    clave = os.getenv("DASHBOARD_DB_PASSWORD")
+    if not (usuario and clave):
+        usuario, clave = os.environ["POSTGRES_USER"], os.environ["POSTGRES_PASSWORD"]
+
+    url = URL.create(
+        drivername="postgresql+psycopg",
+        username=usuario,
+        password=clave,
+        host=os.getenv("POSTGRES_HOST", "127.0.0.1"),
+        port=int(os.getenv("POSTGRES_PORT", "5432")),
+        database=os.environ["POSTGRES_DB"],
     )
     return create_engine(url)
 
@@ -124,6 +139,7 @@ def cargar_departamentos_geo() -> dict:
         consulta = """
             SELECT id_indec, departamento, provincia, ST_AsGeoJSON(geom) AS geometria
             FROM gold.dim_departamento
+            WHERE geom IS NOT NULL
         """
         filas = pd.read_sql(consulta, _motor_postgres())
         return {
