@@ -1,0 +1,20 @@
+# Lo que nunca debe entrar a una imagen de Docker
+
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Datos (se montan como volumen) y backups
+data/
+backups/
+
+# Entornos, caches y control de versiones
+.git/
+.venv/
+.venv-*/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+reports/
+notebooks/

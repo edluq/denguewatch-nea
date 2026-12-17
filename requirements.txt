@@ -5,3 +5,4 @@
 -r requirements/base.txt
 -r requirements/dev.txt
 -r requirements/analytics.txt
+-r requirements/dashboard.txt

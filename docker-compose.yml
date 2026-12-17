@@ -66,6 +66,45 @@ services:
       postgres:
         condition: service_healthy
 
+  # Dashboard (Streamlit). Va en un perfil aparte para que no se levante ni se escanee por defecto:
+  # su imagen se construye localmente y no existe en ningún registro.
+  #   docker compose --profile dashboard up -d --build
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+
+    image: denguewatch-dashboard:local
+
+    profiles:
+      - dashboard
+
+    restart: unless-stopped
+
+    env_file:
+      - path: .env
+        required: false
+
+    environment:
+      # Dentro de la red de Docker, Postgres se llama "postgres" y escucha en el 5432
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+
+    ports:
+      # Único puerto pensado para quedar expuesto a internet (abrirlo en el Security Group)
+      - "${DASHBOARD_PORT:-8501}:8501"
+
+    volumes:
+      # Solo lectura: el dashboard nunca modifica los datos
+      - ./data:/app/data:ro
+
+    networks:
+      - denguewatch_network
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
 
   postgres_data_v2:
